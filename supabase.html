@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Список игр — Supabase</title>
+</head>
+<body>
+    <h1>Список видеоигр</h1>
+
+    <div id="login" hidden>
+        <button id="github">Войти через GitHub</button>
+        <button id="google">Войти через Google</button>
+        <h2>Вход по почте</h2>
+        <form id="loginForm">
+            <input id="email" type="email" placeholder="Почта" required>
+            <input id="password" type="password" placeholder="Пароль" minlength="6" required>
+            <button type="submit">Войти</button>
+            <button type="button" id="register">Регистрация</button>
+        </form>
+    </div>
+
+    <div id="profile" hidden>
+        <h2 id="username"></h2>
+        <button id="logout">Выйти</button>
+        <h2>Добавить игру</h2>
+        <form id="gameForm">
+            <input id="name" placeholder="Название игры" required maxlength="100">
+            <input id="genre" placeholder="Жанр" required maxlength="100">
+            <input id="year" type="number" placeholder="Год выпуска" min="1950" max="2100" required>
+            <button type="submit">Добавить</button>
+        </form>
+        <h2>Игры</h2>
+        <ul id="games"></ul>
+    </div>
+    <p id="message"></p>
+
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script>
+        // URL проекта и публичный ключ Supabase.
+        const supabaseUrl = "https://vmciprujsorapbblqgzs.supabase.co";
+        const supabaseKey = "sb_publishable_ednYDQB3zZ7oU6Xda9v8rw_Gk66Yr5y";
+        const redirectUrl = "https://melutar.github.io/supabase.html";
+        const el = id => document.getElementById(id);
+
+        function message(text) {
+            el("message").textContent = text;
+        }
+
+        if (!window.supabase) {
+            message("Не удалось загрузить библиотеку Supabase.");
+        } else {
+            start();
+        }
+
+        function start() {
+            const params = new URLSearchParams(location.hash.slice(1));
+            const query = new URLSearchParams(location.search);
+            const authError = params.get("error_description") || query.get("error_description");
+            if (authError) message("Ошибка авторизации: " + authError);
+
+            const client = window.supabase.createClient(supabaseUrl, supabaseKey);
+            let currentUser = null;
+
+            async function login(provider) {
+                message("");
+                el("github").disabled = true;
+                el("google").disabled = true;
+                try {
+                    const { error } = await client.auth.signInWithOAuth({
+                        provider: provider,
+                        options: { redirectTo: redirectUrl }
+                    });
+                    if (error) message(error.message);
+                } catch (error) {
+                    message(error.message);
+                } finally {
+                    el("github").disabled = false;
+                    el("google").disabled = false;
+                }
+            }
+
+            el("github").onclick = () => login("github");
+            el("google").onclick = () => login("google");
+
+            el("loginForm").onsubmit = async function (event) {
+                event.preventDefault();
+                message("");
+                const { error } = await client.auth.signInWithPassword({
+                    email: el("email").value,
+                    password: el("password").value
+                });
+                if (error) message(error.message);
+                else el("password").value = "";
+            };
+
+            el("register").onclick = async function () {
+                if (!el("loginForm").reportValidity()) return;
+                message("");
+                const { data, error } = await client.auth.signUp({
+                    email: el("email").value,
+                    password: el("password").value,
+                    options: { emailRedirectTo: redirectUrl }
+                });
+                if (error) message(error.message);
+                else {
+                    el("password").value = "";
+                    if (!data.session) message("Проверьте почту для подтверждения регистрации.");
+                }
+            };
+
+            el("logout").onclick = async function () {
+                message("");
+                const { error } = await client.auth.signOut();
+                if (error) message(error.message);
+            };
+
+            async function loadGames() {
+                if (!currentUser) return;
+                const { data, error } = await client.from("games")
+                    .select("id, name, genre, release_year").order("id", { ascending: false });
+                if (!currentUser) return;
+                if (error) {
+                    message(error.message);
+                    return;
+                }
+                el("games").replaceChildren();
+                for (const game of data) {
+                    const li = document.createElement("li");
+                    li.textContent = game.name + " — " + game.genre + " (" + game.release_year + ")";
+                    el("games").appendChild(li);
+                }
+            }
+
+            el("gameForm").onsubmit = async function (event) {
+                event.preventDefault();
+                if (!currentUser) return;
+                const name = el("name").value.trim();
+                const genre = el("genre").value.trim();
+                if (!name || !genre) {
+                    message("Заполните название и жанр.");
+                    return;
+                }
+                message("");
+                const { error } = await client.from("games").insert({
+                    name: name,
+                    genre: genre,
+                    release_year: Number(el("year").value)
+                });
+                if (error) message(error.message);
+                else {
+                    el("gameForm").reset();
+                    await loadGames();
+                }
+            };
+
+            client.auth.onAuthStateChange(function (event, session) {
+                currentUser = session ? session.user : null;
+                el("login").hidden = !!currentUser;
+                el("profile").hidden = !currentUser;
+                if (currentUser) {
+                    el("username").textContent = "Привет, " +
+                        (currentUser.user_metadata.full_name || currentUser.user_metadata.user_name || currentUser.email || "пользователь");
+                    setTimeout(loadGames, 0);
+                } else {
+                    el("username").textContent = "";
+                    el("games").replaceChildren();
+                    el("gameForm").reset();
+                }
+            });
+        }
+    </script>
+</body>
+</html>
